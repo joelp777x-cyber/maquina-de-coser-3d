@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cómo funciona una máquina de coser · 3D</title>
+<style>
+  :root{ color-scheme: dark; }
+  html,body{ margin:0; height:100%; background:#0a0d12; overflow:hidden;
+    font-family: ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #c{ position:fixed; left:0; top:0; display:block; }
+  .hud{ position:fixed; z-index:3; pointer-events:none; }
+
+  /* el rótulo grande, arriba, como en la referencia */
+  #rotulo{ left:0; right:0; top:9.5%; text-align:center;
+    font-weight:900; font-stretch:condensed; letter-spacing:-1.5px;
+    font-size:clamp(34px, 9.2vw, 104px); line-height:0.94; color:#17130f;
+    text-transform:uppercase; text-shadow:0 2px 0 rgba(255,255,255,.4); }
+  #rotulo span{ display:block; }
+
+  /* contador y barra */
+  #top{ left:6%; right:6%; top:3.2%; display:flex; justify-content:space-between;
+    align-items:center; font-size:clamp(11px,2.6vw,20px); letter-spacing:2px;
+    text-transform:uppercase; color:#2b3a3a; opacity:.78; font-weight:700; }
+  #barra{ left:6%; right:6%; top:6.2%; height:5px; border-radius:3px; background:rgba(23,19,15,.16); overflow:hidden; }
+  #barra i{ display:block; height:100%; width:0; background:#c1503c; }
+
+  /* tarjeta de la explicación */
+  #cap{ left:6%; right:6%; bottom:7.5%; padding:18px 20px; border-radius:16px;
+    background:linear-gradient(180deg, rgba(23,26,31,.92), rgba(12,15,19,.94));
+    box-shadow:0 18px 44px rgba(0,0,0,.35); color:#f2efe6; }
+  #cap h2{ margin:0 0 8px; font-size:clamp(15px,3.6vw,28px); color:#ffd83a; }
+  #cap p{ margin:0; font-size:clamp(13px,3.1vw,24px); line-height:1.45; color:#cfd6df; }
+
+  #play{ position:fixed; inset:0; z-index:5; display:grid; place-items:center;
+    background:radial-gradient(120% 80% at 50% 60%, #1a222c 0%, #0a0d12 70%); }
+  #play div{ display:grid; gap:14px; justify-items:center; text-align:center; }
+  #play h1{ margin:0; font-size:22px; color:#ffe9c8; }
+  #play p{ margin:0; font-size:13px; color:#9aa0ab; max-width:280px; line-height:1.5; }
+  #play button{ font:700 15px/1 ui-sans-serif,system-ui,sans-serif; color:#17130f;
+    background:#ffd83a; border:0; border-radius:999px; padding:14px 26px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="top" class="hud"><span id="fig">Fig. 2 · Máquina de coser</span><span id="cont">01 / 07</span></div>
+<div id="barra" class="hud"><i id="prog"></i></div>
+<div id="rotulo" class="hud"></div>
+
+<div id="cap" class="hud"><h2 id="capT"></h2><p id="capB"></p></div>
+
+<div id="play">
+  <div>
+    <h1>La puntada no la hace la aguja</h1>
+    <p>Máquina de coser en 3D, desarmada en 7 pasos. 35 segundos en bucle.</p>
+    <button id="go">▶ Reproducir</button>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ═══ encargo ═══════════════════════════════════════════════════════════
+   sujeto    máquina de coser recta, desarmada paso a paso
+   duración  35 s en bucle (7 pasos × 5 s)
+   imagen    1080×1920, 30 fps, 3D con contorno de tinta y color plano
+   estilo    toon sobre 3D: cuarto crema/turquesa, sol duro por la ventana
+   salida    escena viva; el MP4 sale del mismo código pasado a Remotion
+   ═══════════════════════════════════════════════════════════════════════ */
+
+const SPEC = { w: 1080, h: 1920, loop: 35, step: 5 };
+const canvas = document.getElementById('c');
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(SPEC.w, SPEC.h, false);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#f7f0d8');
+
+const camera = new THREE.PerspectiveCamera(45, SPEC.w / SPEC.h, 1, 1400);
+camera.position.set(-90, 70, 150);
+
+/* ── materiales: color plano + contorno de tinta ───────────────────────── */
+const OUT = new THREE.MeshBasicMaterial({ color: '#141018', side: THREE.BackSide });
+const M = (color, extra = {}) =>
+  new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
+
+const COL = {
+  mesa: '#9aa4b0', mesa2: '#77828f', metal: '#b9c2cc', metal2: '#8b96a3',
+  metal3: '#dfe6ee', carcasa: '#2f4858', carcasa2: '#22323d', carcasa3: '#46677f',
+  laton: '#c9a24a', laton2: '#a8843e', aguja: '#e8eef6', hilo: '#e0574f',
+  canilla: '#f0e6cf', tela: '#f3e2b6', tela2: '#e2cb9c', punto: '#c0392b',
+  goma: '#2b2f36', motor: '#3a4048', suelo: '#8b4a34', pared: '#f7f0d8',
+  zocalo: '#2e8c86', coral: '#c1503c', cielo: '#5cc6e8', hoja: '#4fa84f',
+};
+
+const mats = {};
+const mat = (color) => (mats[color] ||= M(color));
+
+function conContorno(mesh, grosor = 1.045) {
+  const o = new THREE.Mesh(mesh.geometry, OUT);
+  o.scale.setScalar(grosor);
+  const g = new THREE.Group();
+  g.add(mesh, o);
+  return g;
+}
+
+function caja(w, h, d, x, y, z, color) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));
+  m.castShadow = true;
+  m.receiveShadow = true;
+  const g = conContorno(m);
+  g.position.set(x, y, z);
+  return g;
+}
+
+function cil(r1, r2, h, seg, x, y, z, color, eje = 'y') {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, seg), mat(color));
+  m.castShadow = true;
+  m.receiveShadow = true;
+  const g = conContorno(m);
+  if (eje === 'x') g.rotation.z = Math.PI / 2;
+  if (eje === 'z') g.rotation.x = Math.PI / 2;
+  g.position.set(x, y, z);
+  return g;
+}
+
+function estrella(tam, color = '#ffd83a') {
+  const g = new THREE.Group();
+  const a = new THREE.Mesh(new THREE.BoxGeometry(tam, tam * 0.16, tam * 0.16), new THREE.MeshBasicMaterial({ color }));
+  const b = new THREE.Mesh(new THREE.BoxGeometry(tam * 0.16, tam, tam * 0.16), new THREE.MeshBasicMaterial({ color }));
+  a.add(b);
+  g.add(a);
+  return g;
+}
+
+/* ═══ 1 · EL CUARTO (pared crema, zócalo turquesa, ventana con sol) ═════ */
+scene.add(caja(320, 2, 320, 0, -9, 0, COL.suelo));
+scene.add(caja(320, 150, 3, 0, 66, -80, COL.pared));
+scene.add(caja(320, 32, 2, 0, 5, -78.5, COL.zocalo));
+scene.add(caja(320, 2.6, 2.6, 0, 21.4, -78.4, COL.zocalo));
+
+// ventana
+scene.add(caja(40, 46, 1.2, -46, 42, -78.2, COL.cielo));
+scene.add(caja(46, 2.4, 2.4, -46, 65, -77.4, '#ffffff'));
+scene.add(caja(46, 2.4, 2.4, -46, 19, -77.4, '#ffffff'));
+scene.add(caja(2.4, 46, 2.4, -69, 42, -77.4, '#ffffff'));
+scene.add(caja(2.4, 46, 2.4, -23, 42, -77.4, '#ffffff'));
+scene.add(caja(2, 46, 2, -46, 42, -77.4, '#ffffff'));
+// el árbol del otro lado
+scene.add(caja(16, 16, 1, -39, 34, -78.1, COL.hoja));
+scene.add(caja(10, 10, 1, -52, 28, -78.1, COL.hoja));
+
+// cuadro coral
+scene.add(caja(24, 17, 1.6, 52, 66, -78, COL.coral));
+// un póster
+scene.add(caja(18, 24, 1.2, 84, 48, -78, '#e8d9b0'));
+
+/* ═══ 2 · LA MÁQUINA ═══════════════════════════════════════════════════ */
+const maquina = new THREE.Group();
+maquina.position.set(0, -6, 0);
+scene.add(maquina);
+
+// mesa
+maquina.add(caja(140, 4.4, 60, 0, 1.1, 0, COL.mesa));
+maquina.add(caja(128, 2, 54, 0, 3.4, 0, COL.mesa2));
+for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+  maquina.add(cil(5.2, 5.2, 12, 12, sx * 54, -4, sz * 22, COL.goma));
+}
+// tornillos de la mesa
+for (const sx of [-1, 1]) maquina.add(cil(2.6, 2.6, 1.6, 10, sx * 58, 5, 22, COL.metal3));
+
+// las dos placas de puntadas (se abren en el paso 3)
+const placaIzq = caja(52, 1.4, 42, -26, 5, 0, COL.metal3);
+const placaDer = caja(52, 1.4, 42, 26, 5, 0, COL.metal3);
+maquina.add(placaIzq, placaDer);
+
+// la tela, con sus puntadas ya cosidas
+const tela = caja(52, 1.6, 36, -26, 6.2, 0, COL.tela);
+maquina.add(tela);
+const puntadas = [];
+for (let k = 1; k < 6; k++) {
+  const p = caja(3.2, 1, 9, -26 - k * 6.4, 7.4, 0, COL.punto);
+  puntadas.push(p);
+  maquina.add(p);
+}
+
+// el gancho giratorio y la canilla, debajo de la placa
+const gancho = new THREE.Group();
+gancho.position.set(-2, -5, 0);
+maquina.add(gancho);
+gancho.add(cil(11, 11, 3.2, 20, 0, 0, 0, COL.metal2));
+const punta = caja(3.4, 4.4, 1.8, 9, 0.6, 0, COL.metal3);
+gancho.add(punta);
+const canilla = cil(8, 8, 3, 18, -2, -3.4, 0, COL.laton);
+maquina.add(canilla);
+maquina.add(cil(5.4, 5.4, 2.6, 16, -2, -2.6, 0, COL.canilla));
+
+// dientes de arrastre
+const dientes = [];
+for (let k = 0; k < 4; k++) {
+  const d = caja(1.8, 2.4, 2.6, -14 + k * 6.4, 3.2, 0, COL.metal2);
+  dientes.push(d);
+  maquina.add(d);
+}
+
+// carcasa: columna, brazo y cabezal (sube y se va en el paso 2)
+const carcasa = new THREE.Group();
+maquina.add(carcasa);
+carcasa.add(caja(22, 48, 30, 44, 26, 0, COL.carcasa));
+carcasa.add(caja(26, 6, 34, 44, 40, 0, COL.carcasa3));
+carcasa.add(caja(68, 10, 20, 16, 52, 0, COL.carcasa2));
+carcasa.add(caja(64, 3.2, 16, 16, 56, 0, COL.carcasa3));
+carcasa.add(caja(22, 30, 22, -8, 38, 0, COL.carcasa));
+carcasa.add(caja(14, 14, 18, -8, 22, 0, COL.carcasa2));
+carcasa.add(caja(18, 6, 20, -8, 12, 0, COL.metal2));
+carcasa.add(caja(14, 3.2, 1, -8, 44, 11.2, COL.laton2));
+
+// la rueda de mano, con sus rayos
+const rueda = new THREE.Group();
+rueda.position.set(60, 44, 0);
+maquina.add(rueda);
+rueda.add(cil(13.5, 13.5, 5, 20, 0, 0, 0, COL.metal, 'x'));
+const rayos = [];
+for (let k = 0; k < 4; k++) {
+  const r = caja(2.6, 2.6, 22, 0, 0, 0, COL.laton);
+  rayos.push(r);
+  rueda.add(r);
+}
+rueda.add(cil(4.5, 4.5, 3, 14, 3.4, 0, 0, COL.laton, 'x'));
+
+// motor y correa
+maquina.add(cil(13, 13, 26, 16, 42, 26, -14, COL.motor, 'x'));
+maquina.add(cil(8, 8, 6, 14, 46, 26, -14, COL.goma, 'x'));
+
+// carrete de hilo
+maquina.add(cil(9, 9, 8, 16, 30, 60, -13, COL.canilla, 'x'));
+maquina.add(cil(6, 6, 5, 14, 30, 60, -13, COL.hilo, 'x'));
+
+// aguja
+const aguja = new THREE.Group();
+aguja.position.set(-2, 22, 0);
+maquina.add(aguja);
+aguja.add(caja(2.2, 26, 2.2, 0, 0, 0, COL.aguja));
+aguja.add(caja(2.6, 3.4, 2.6, 0, -11, 0, COL.metal3));
+aguja.add(caja(3, 2.2, 1.2, 0, -5, 0, COL.hilo));
+
+// pie prénsatela
+const pie = new THREE.Group();
+pie.position.set(-2, 8, 0);
+maquina.add(pie);
+pie.add(caja(14, 1.6, 9, 0, 0, 0, COL.metal2));
+for (const sz of [-1, 1]) pie.add(caja(7, 1.4, 2.4, -2, -2.4, sz * 3, COL.metal));
+pie.add(caja(2.4, 14, 2.4, -9, 8, 0, COL.metal2));
+
+// el hilo del carrete a la aguja
+const hiloMat = new THREE.LineBasicMaterial({ color: COL.hilo });
+const hiloPts = [
+  new THREE.Vector3(30, 60, -9), new THREE.Vector3(24, 58, -6),
+  new THREE.Vector3(12, 48, -2), new THREE.Vector3(-4, 44, 0),
+  new THREE.Vector3(-2, 26, 0), new THREE.Vector3(-2, 14, 0),
+];
+const hilo = new THREE.Line(new THREE.BufferGeometry().setFromPoints(hiloPts), hiloMat);
+maquina.add(hilo);
+
+// destellos que marcan lo que aparece
+const destellos = [];
+for (let k = 0; k < 5; k++) {
+  const e = estrella(14);
+  e.visible = false;
+  maquina.add(e);
+  destellos.push(e);
+}
+
+/* ═══ 3 · LUCES ════════════════════════════════════════════════════════ */
+scene.add(new THREE.HemisphereLight('#fff4e2', '#6b4a3a', 0.85));
+const sol = new THREE.DirectionalLight('#fff0cf', 2.4);
+sol.position.set(-110, 120, 70);
+sol.castShadow = true;
+sol.shadow.mapSize.set(2048, 2048);
+sol.shadow.bias = -0.0004;
+sol.shadow.normalBias = 0.6;
+Object.assign(sol.shadow.camera, { left: -170, right: 170, top: 170, bottom: -170, near: 1, far: 460 });
+scene.add(sol);
+const relleno = new THREE.DirectionalLight('#cfe6ff', 0.5);
+relleno.position.set(120, 60, 90);
+scene.add(relleno);
+
+// el parche de sol en el suelo, cálido
+const parche = new THREE.Mesh(
+  new THREE.CircleGeometry(52, 24),
+  new THREE.MeshBasicMaterial({ color: '#ffdfa8', transparent: true, opacity: 0.22 })
+);
+parche.rotation.x = -Math.PI / 2;
+parche.position.set(-34, -7.8, -26);
+scene.add(parche);
+
+/* ═══ 4 · LOS SIETE PASOS ══════════════════════════════════════════════ */
+const PASOS = [
+  { t: ['LA AGUJA', 'SOLO PERFORA'], b: 'La puntada no la hace la aguja: la hace un gancho que gira escondido debajo de la placa.',
+    cam: { az: -0.42, el: 0.42, r: 380, t: [0, 30, 0] }, ex: { tapa: 0, placa: 0 } },
+  { t: ['QUITAMOS', 'LA CARCASA'], b: 'El brazo esconde la barra de la aguja, el tensor y el gancho. Sin carcasa se ve todo el mecanismo.',
+    cam: { az: 0.44, el: 0.46, r: 330, t: [8, 42, 0] }, ex: { tapa: 1, placa: 0 } },
+  { t: ['LA AGUJA BAJA,', 'EL GANCHO GIRA'], b: 'En cada puntada la aguja baja una vez, y el gancho da una vuelta entera debajo de la tela.',
+    cam: { az: -0.16, el: 0.2, r: 165, t: [-6, 16, 0] }, ex: { tapa: 1, placa: 1 } },
+  { t: ['EL GANCHO', 'ATRAPA EL HILO'], b: 'Cuando la aguja sube, el hilo forma una lazada, y el gancho la arrastra alrededor de la canilla.',
+    cam: { az: 0.12, el: -0.26, r: 150, t: [-6, -2, 0] }, ex: { tapa: 1, placa: 1 } },
+  { t: ['LA CANILLA', 'TIRA EL OTRO HILO'], b: 'El hilo de arriba y el de la canilla se cruzan en el medio de la tela: eso es la puntada.',
+    cam: { az: 0.34, el: 0.08, r: 135, t: [-8, 8, 0] }, ex: { tapa: 1, placa: 1 } },
+  { t: ['LOS DIENTES', 'EMPUJAN LA TELA'], b: 'Una placa con dientes sube, avanza, baja y vuelve, y mueve la tela el largo de una puntada.',
+    cam: { az: -0.6, el: 0.24, r: 160, t: [-8, 8, 0] }, ex: { tapa: 1, placa: 1 } },
+  { t: ['UNA VUELTA', 'ES UNA PUNTADA'], b: 'La rueda, la aguja, el gancho y los dientes avanzan juntos. Si el gancho llega tarde, la puntada se traba.',
+    cam: { az: -0.42, el: 0.42, r: 380, t: [0, 30, 0] }, ex: { tapa: 0, placa: 0 } },
+];
+
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const easeOutBack = (x) => 1 + 2.2 * Math.pow(x - 1, 3) + 1.2 * Math.pow(x - 1, 2);
+const lerp = (a, b, p) => a + (b - a) * p;
+
+const $ = (id) => document.getElementById(id);
+const rotulo = $('rotulo'), capT = $('capT'), capB = $('capB'), cont = $('cont'), prog = $('prog');
+
+let pasoActual = -1;
+
+function estado(t) {
+  const i = Math.min(PASOS.length - 1, Math.floor(t / SPEC.step));
+  const local = t - i * SPEC.step;
+  const p = easeInOut(clamp01(local / 1.4));
+  const a = i === 0 ? PASOS[0] : PASOS[i - 1];
+  const b = PASOS[i];
+  const cam = {
+    az: lerp(a.cam.az, b.cam.az, p),
+    el: lerp(a.cam.el, b.cam.el, p),
+    r: lerp(a.cam.r, b.cam.r, p),
+    t: [lerp(a.cam.t[0], b.cam.t[0], p), lerp(a.cam.t[1], b.cam.t[1], p), lerp(a.cam.t[2], b.cam.t[2], p)],
+  };
+  const ex = {
+    tapa: lerp(a.ex.tapa, b.ex.tapa, p),
+    placa: lerp(a.ex.placa, b.ex.placa, p),
+  };
+  return { i, local, p, cam, ex };
+}
+
+function posar(t) {
+  const { i, local, cam, ex } = estado(t);
+
+  // cámara: esfera alrededor del objetivo, con deriva lenta
+  const deriva = 0.02 * Math.sin((2 * Math.PI * t) / SPEC.loop);
+  const az = cam.az + deriva;
+  const el = cam.el + 0.012 * Math.sin((Math.PI * t) / (SPEC.loop / 2));
+  const r = cam.r * (1 + 0.01 * Math.sin((2 * Math.PI * t) / SPEC.loop));
+  camera.position.set(
+    cam.t[0] + r * Math.cos(el) * Math.sin(az),
+    cam.t[1] + r * Math.sin(el),
+    cam.t[2] + r * Math.cos(el) * Math.cos(az)
+  );
+  camera.lookAt(cam.t[0], cam.t[1], cam.t[2]);
+
+  // la carcasa sube y se va
+  carcasa.position.y = 120 * ex.tapa;
+  carcasa.visible = ex.tapa < 0.98;
+
+  // las placas se abren
+  placaIzq.position.x = -26 - 40 * ex.placa;
+  placaDer.position.x = 26 + 40 * ex.placa;
+
+  // aguja y gancho, en fase: una vuelta de gancho por puntada
+  const fase = (t / 1.25) % 1;
+  const abajo = Math.sin(Math.PI * fase);
+  aguja.position.y = 22 - 16 * abajo;
+  aguja.position.z = 0;
+  pie.position.y = 8 - 3 * abajo;
+  gancho.rotation.y = 2 * Math.PI * fase;
+  canilla.visible = true;
+
+  // rueda de mano
+  rueda.rotation.x = -2 * Math.PI * fase;
+  for (let k = 0; k < rayos.length; k++) {
+    const a2 = (k * Math.PI) / 4;
+    rayos[k].position.set(0, 10 * Math.cos(a2), 10 * Math.sin(a2));
+    rayos[k].rotation.x = a2;
+  }
+
+  // dientes de arrastre
+  for (let k = 0; k < dientes.length; k++) {
+    const ciclo = (fase + k * 0.25) % 1;
+    const sube = Math.max(0, Math.sin(2 * Math.PI * ciclo));
+    dientes[k].position.y = 3.2 + sube * 2.6;
+    dientes[k].position.z = Math.cos(2 * Math.PI * ciclo) * 2.4;
+  }
+
+  // la tela avanza una puntada por vuelta
+  const avance = (t / 1.25) % 8;
+  tela.position.x = -26 + avance * 1.6;
+  for (let k = 0; k < puntadas.length; k++) {
+    puntadas[k].position.x = -26 + avance * 1.6 - (k + 1) * 6.4;
+  }
+
+  // destellos: aparecen al abrir la carcasa y al abrir la placa
+  const brillo = i === 1 ? clamp01(local / 0.5) : i === 2 ? clamp01(local / 0.5) : 0;
+  const sitios = [
+    [44, 40, 22], [-8, 52, 16], [60, 46, 18], [-2, 2, 18], [16, 32, 22],
+  ];
+  for (let k = 0; k < destellos.length; k++) {
+    const d = destellos[k];
+    const on = brillo > 0 && k < (i === 1 ? 3 : 2);
+    d.visible = on;
+    if (on) {
+      const pop = easeOutBack(clamp01((local - k * 0.08) / 0.45));
+      d.position.set(sitios[k][0], sitios[k][1], sitios[k][2]);
+      d.scale.setScalar(0.6 + 0.9 * pop + 0.12 * Math.sin(t * 8 + k));
+      d.rotation.y = t * 1.5 + k;
+      d.rotation.z = t * 0.9 + k;
+    }
+  }
+
+  // rótulos
+  if (i !== pasoActual) {
+    pasoActual = i;
+    const p = PASOS[i];
+    rotulo.innerHTML = p.t.map((l) => `<span>${l}</span>`).join('');
+    capT.textContent = p.t.join(' ');
+    capB.textContent = p.b;
+    cont.textContent = `${String(i + 1).padStart(2, '0')} / ${String(PASOS.length).padStart(2, '0')}`;
+  }
+  prog.style.width = `${(((t % SPEC.loop) / SPEC.loop) * 100).toFixed(2)}%`;
+}
+
+/* ═══ 5 · BUCLE Y ENCUADRE ═════════════════════════════════════════════ */
+function layout() {
+  const s = Math.min(innerWidth / SPEC.w, innerHeight / SPEC.h);
+  canvas.style.width = SPEC.w * s + 'px';
+  canvas.style.height = SPEC.h * s + 'px';
+  canvas.style.left = (innerWidth - SPEC.w * s) / 2 + 'px';
+  canvas.style.top = (innerHeight - SPEC.h * s) / 2 + 'px';
+}
+layout();
+addEventListener('resize', layout);
+
+let t0 = performance.now();
+let reproduciendo = false;
+let ultimo = 0;
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (reproduciendo) ultimo = ((now - t0) / 1000) % SPEC.loop;
+  posar(ultimo);
+  renderer.render(scene, camera);
+}
+
+posar(0);
+renderer.render(scene, camera);
+requestAnimationFrame(frame);
+
+$('go').addEventListener('click', () => {
+  $('play').style.display = 'none';
+  reproduciendo = true;
+  t0 = performance.now();
+});
+
+// modo determinista para revisar un fotograma: ?t=12.5
+const qs = new URLSearchParams(location.search);
+if (qs.has('t')) {
+  ultimo = parseFloat(qs.get('t')) || 0;
+  posar(ultimo);
+  renderer.render(scene, camera);
+}
+</script>
+</body>
+</html>
